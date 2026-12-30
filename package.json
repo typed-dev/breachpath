@@ -1,6 +1,6 @@
 {
   "name": "breachpath",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "Shows the few realistic ways your Ubuntu or Debian server would be hacked. Read-only, over SSH, no dependencies.",
   "keywords": ["security", "audit", "vps", "server", "hardening", "docker", "ufw", "linux", "ssh", "agent-skill"],
   "homepage": "https://github.com/typed-dev/breachpath#readme",

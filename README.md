@@ -57,10 +57,17 @@ This is an example report for the weak server in the bundled [lab](lab).
 No AI agent needed. You need Node.js and SSH access to the server:
 
 ```bash
-npx breachpath root@example.com
+npx breachpath root@YOUR_SERVER
 ```
 
-It reads the server, checks which ports answer from your machine, and prints the grade and the most common attack paths. It changes nothing. SSH options go after `--`, as in `npx breachpath deploy@example.com -- -p 2222`. A user without passwordless `sudo` gets an incomplete report. `--json` prints the facts for scripts.
+<p align="center"><img src="assets/cli.gif" width="800" alt="npx breachpath finds open attack paths on a weak server, and after the fixes shows what changed since the last run"></p>
+
+It reads the server, checks which ports answer from your machine, and prints the grade and the most common attack paths. It changes nothing on the server.
+
+- **Not root?** It asks for your `sudo` password, sends it over SSH and does not save it.
+- **SSH options** go after `--`: `npx breachpath deploy@YOUR_SERVER -- -p 2222`
+- **Run it again** after a fix to see what is fixed and what is new. The last result stays on your machine, in `~/.local/state/breachpath` (`%LOCALAPPDATA%` on Windows). `--no-save` turns this off.
+- **In CI:** `npx breachpath --fail-below B root@YOUR_SERVER` exits with 1 if the grade is worse than B. `--json` prints the facts.
 
 ## Install the agent skill
 
@@ -124,10 +131,12 @@ ssh HOST 'sudo bash -s' < skills/breachpath/scripts/collect.sh
 
 | Area | Examples |
 |---|---|
-| Network | Host firewall, public databases, admin panels, Docker API, Swarm ports |
+| Network | Host firewall for IPv4 and IPv6, public databases, admin panels, risky UDP services, Docker API, Swarm ports |
 | Docker | ufw bypass, `docker.sock` and `containerd.sock`, privileged containers, host mounts |
 | Access | SSH login, extra root accounts, empty passwords, sudo, docker group |
-| Data | Redis without a password, Postgres `trust`, `.env` and `.git` in web roots, readable secrets and keys |
+| Data | Redis, MongoDB, Elasticsearch and MySQL without a password, Postgres `trust`, readable secrets and keys |
+| Websites | `.env` and `.git` that anyone can download, also from containers and behind Traefik, nginx or Caddy |
+| Panels | Unclaimed Portainer and n8n; Traefik API, Prometheus, Jupyter and Docker registry without a login |
 | Escalation | Root jobs other users can replace, dangerous SUID binaries |
 | Upkeep | Security updates, automatic updates, reboots, end of life |
 | AI agents | Agents running without approvals |
@@ -139,7 +148,10 @@ A container that controls the host, such as Traefik with `docker.sock`, counts b
 ## Limits
 
 - An A means none of these checks failed. It does not mean the server cannot be hacked.
-- It does not test your application code, CVEs in your images, UDP, rootless Docker, Podman or Kubernetes.
+- It does not test your application code, CVEs in your images, rootless Docker, Podman or Kubernetes.
+- UDP is only partly visible from outside: DNS, NTP and memcached are asked, and silence proves nothing.
+- MySQL passwords are not tried. An empty one is found only from container settings or `skip-grant-tables`.
+- To test websites and panels, the server sends ordinary requests to itself. They appear in its access logs.
 - Provider firewalls are invisible from inside; that is what the outside probe is for.
 - It does not detect an existing compromise. A compromised server can lie to any tool that runs on it.
 - With the agent skill, facts such as container names and paths go to your AI provider.

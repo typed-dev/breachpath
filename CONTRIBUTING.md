@@ -8,7 +8,7 @@ Reports of false alarms and missed problems are the most useful contribution. Re
 bash test/run.sh
 ```
 
-You need Docker and Node.js 18.3 or later. The labs are privileged containers with no published ports; do not run them on a production host. Keep the reports with `KEEP_REPORTS=reports bash test/run.sh`.
+You need Docker, Python 3 and Node.js 18.3 or later. The labs are privileged containers with no published ports; do not run them on a production host. Keep the reports with `KEEP_REPORTS=reports bash test/run.sh`.
 
 ## Add a check
 
@@ -17,6 +17,11 @@ You need Docker and Node.js 18.3 or later. The labs are privileged containers wi
 3. Create the problem in the vulnerable mode of `lab/entrypoint.sh`, and a similar harmless case in the hardened mode.
 4. Assert both in `test/run.sh`.
 5. Describe what it gives an attacker in `references/chains.md` and the fix in `references/fixes.md`.
+
+## Release
+
+1. Set the same version in `package.json`, `.claude-plugin/plugin.json` and `collect.sh`, and describe it in `CHANGELOG.md`.
+2. Publish a GitHub release with the tag `vX.Y.Z`. The `publish` workflow runs the tests and publishes to npm.
 
 ## Rules for the collector
 

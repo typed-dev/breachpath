@@ -9,6 +9,10 @@ Each row links facts to what an attacker gains. A path needs an entry, zero or m
 | `redis.noauth` fail | Read and write all data; often code execution in the Redis process | A `pass` here with an exposed port still means password guessing |
 | `net.public_datastore` fail | Login surface for guessing and unpatched bugs | Not a breach by itself unless auth is missing |
 | `postgres.trust` fail + port exposed | Database superuser; `COPY ... PROGRAM` runs commands as the postgres user | Confined to the container if it runs in one |
+| `db.noauth` fail | All data in that database; often write access too | "Set up with an empty root password" is read from the container settings and may have been changed since |
+| `panel.open` fail | Unclaimed Portainer: host control through Docker. Unclaimed n8n or open Jupyter: code execution as that service | Traefik API, Prometheus and a registry leak information; they are not a takeover by themselves |
+| `net.firewall_ipv6` fail | Every service that listens on IPv6 is reachable around the IPv4 rules | Confirm with an IPv6 probe |
+| `net.public_udp` warn | Reflection attacks on others; SNMP can leak details | A public DNS server can be intentional |
 | `net.docker_api` fail | Host root if the API has no TLS client auth | 2376 normally uses TLS: call it possible |
 | `ssh.root_login` fail | Root by password guessing | Needs a weak or leaked password: possible, not confirmed |
 | `ssh.password_auth` fail | A user shell by password guessing | Same |

@@ -1,15 +1,18 @@
 #!/usr/bin/env bash
 # breachpath collector: read-only facts about an Ubuntu/Debian server.
 # Usage: ssh HOST 'sudo bash -s' < collect.sh
+# With --progress it also prints "# step" lines for the command-line tool.
 # Output: TSV of status, severity, check id, evidence. Secret values are never printed.
 set -u
 # No here-strings or here-documents below: some bash versions back them with files in /tmp.
 export LC_ALL=C PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH:-}"
 
 N_CRIT=0 N_HIGH=0 N_MED=0 N_SKIP=0
-UFW_ACTIVE=0 UFW_DEFAULT_DENY=0 UFW_ALLOW=" " HOST_IP="" PW_LOGIN=0
-DOCKER_PORTS=" " ENTRY=0
+UFW_ACTIVE=0 UFW_DEFAULT_DENY=0 UFW_ALLOW=" " UFW_ALLOW_UDP=" " HOST_IP="" PUBLIC_V6="" PW_LOGIN=0
+DOCKER_PORTS=" " DOCKER_UDP=" " ENTRY=0 PROGRESS=0
+WEB_HITS="" WEB_WARN="" WEB_PORTS=" " DOMAINS=""
 
+step() { [ $PROGRESS = 0 ] || printf '# step %s\n' "$1"; }
 have() { command -v "$1" >/dev/null 2>&1; }
 
 # Second line of defence: checks should emit names and counts, not values.
@@ -62,6 +65,61 @@ redis_open() {
   [ -n "$1" ] || return 1
   # shellcheck disable=SC2016
   timeout 3 bash -c 'exec 3<>"/dev/tcp/$0/$1" && printf "PING\r\n" >&3 && IFS= read -r l <&3 && [[ $l == +PONG* ]]' "$1" "$2" 2>/dev/null
+}
+
+# Asks MongoDB for database names (OP_MSG listDatabases). Names are matched, never printed.
+mongo_open() {
+  [ -n "$1" ] || return 1
+  # shellcheck disable=SC2016
+  timeout 4 bash -c 'exec 3<>"/dev/tcp/$0/$1" || exit 1
+    printf "\x47\0\0\0\x01\0\0\0\0\0\0\0\xdd\x07\0\0\0\0\0\0\0\x32\0\0\0\x10listDatabases\0\x01\0\0\0\x08nameOnly\0\x01\x02\x24db\0\x06\0\0\0admin\0\0" >&3
+    timeout 2 dd bs=4096 count=1 <&3 2>/dev/null | tr -d "\0" | grep -aq databases' "$1" "$2" 2>/dev/null
+}
+
+# http_get URL [DOMAIN PORT]: sets BODY and CODE. DOMAIN is sent to this host without DNS.
+http_get() {
+  local out
+  out=$(curl -gks -m 3 --connect-timeout 2 ${2:+--resolve "$2:$3:$HOST_IP"} -w '\n%{http_code}' "$1" 2>/dev/null </dev/null | head -c 262144 | tr -d '\000')
+  CODE=${out##*$'\n'} BODY=${out%$'\n'*}
+  case "$CODE" in [1-5][0-9][0-9]) ;; *) CODE=000 BODY="" ;; esac
+}
+body_has() { grep -Eq -- "$1" < <(printf '%s\n' "$BODY"); }
+
+# leaks BASE_URL [DOMAIN PORT]: prints the leaked path. Contents are matched, never printed.
+leaks() {
+  http_get "$1/.env" "${@:2}"
+  [ "$CODE" = 200 ] && body_has '^(export +)?[A-Za-z_][A-Za-z0-9_]*=' && ! body_has '<(!DOCTYPE|!doctype|html|HTML|body)' && printf '/.env '
+  http_get "$1/.git/HEAD" "${@:2}"
+  [ "$CODE" = 200 ] && body_has '^(ref: refs/|[0-9a-f]{40}$)' && printf '/.git/HEAD '
+}
+
+# inspect_http STATUS IP PORT SOURCE: leaked files and panels that need no login.
+inspect_http() {
+  local st="$1" ip="$2" port="$3" src="$4" base found="" sev=high x
+  have curl && [ -n "$ip" ] && [ $SECONDS -lt 90 ] || return
+  case "$ip" in *:*) ip="[$ip]" ;; esac
+  base="http://$ip:$port"; http_get "$base/"
+  if [ "$CODE" = 000 ] || { [ "$CODE" = 400 ] && body_has 'HTTPS'; }; then base="https://$ip:$port"; http_get "$base/"; fi
+  [ "$CODE" = 000 ] && return
+  WEB_PORTS="$WEB_PORTS$port "
+  x=$(leaks "$base")
+  if [ -n "$x" ]; then
+    if [ "$st" = fail ]; then WEB_HITS="$WEB_HITS:$port ($src) $x" ENTRY=1; else WEB_WARN="$WEB_WARN:$port ($src) $x"; fi
+  fi
+  http_get "$base/api/users/admin/check"
+  if [ "$CODE" = 404 ]; then
+    http_get "$base/api/system/status"; [ "$CODE" = 200 ] || http_get "$base/api/status"
+    [ "$CODE" = 200 ] && body_has '"InstanceID"' && found="Portainer without an administrator: the first visitor can claim it" sev=critical
+  fi
+  if [ -z "$found" ]; then http_get "$base/rest/settings"; body_has '"showSetupOnFirstLoad": *true' && found="n8n without an owner: the first visitor can claim it" sev=critical; fi
+  if [ -z "$found" ]; then http_get "$base/api/contents"; [ "$CODE" = 200 ] && body_has '"content": *\[' && body_has '"type": *"directory"' && found="Jupyter without a password: visitors can run code" sev=critical; fi
+  if [ -z "$found" ]; then http_get "$base/api/rawdata"; [ "$CODE" = 200 ] && body_has '"(routers|services|middlewares)"' && found="Traefik API without a login: shows every route"; fi
+  if [ -z "$found" ]; then http_get "$base/api/v1/status/config"; [ "$CODE" = 200 ] && body_has '"yaml"' && found="Prometheus without a login: shows its configuration and metrics"; fi
+  if [ -z "$found" ]; then http_get "$base/v2/_catalog"; [ "$CODE" = 200 ] && body_has '"repositories"' && found="Docker registry without a login: images can be downloaded"; fi
+  if [ -n "$found" ]; then
+    [ "$st" = fail ] && ENTRY=1
+    emit "$st" $sev panel.open "$2:$port ($src): $found"
+  fi
 }
 
 # True when a non-root user could replace PATH or any parent directory.
@@ -171,6 +229,15 @@ check_ssh() {
   else emit fail low ssh.bruteforce "password login on, no fail2ban/crowdsec/sshguard running"; fi
 }
 
+# IPv4 is filtered; IPv6 has its own rules and is easy to forget.
+check_firewall_v6() {
+  [ -n "$PUBLIC_V6" ] || return
+  if { have ip6tables && ip6tables -S INPUT 2>/dev/null | grep -Eq '^-P INPUT DROP|-j (DROP|REJECT|ufw6-)'; } ||
+    { have nft && nft list ruleset 2>/dev/null | awk '/^table/{t=$2} (t=="inet"||t=="ip6") && /hook input .*policy drop/{f=1} END{exit !f}'; }; then
+    emit pass medium net.firewall_ipv6 "IPv6 input is filtered too"
+  else emit fail medium net.firewall_ipv6 "IPv4 is filtered, but IPv6 is not, and the server has a public IPv6 address"; fi
+}
+
 check_firewall() {
   local st
   if [ "$(id -u)" != 0 ]; then emit skip medium net.firewall "needs root"; return; fi
@@ -179,21 +246,24 @@ check_firewall() {
     if grep -q '^Status: active' < <(printf '%s\n' "$st"); then
       UFW_ACTIVE=1
       grep -Eq '^Default: (deny|reject) \(incoming\)' < <(printf '%s\n' "$st") && UFW_DEFAULT_DENY=1
-      UFW_ALLOW=" $(awk '/ALLOW IN|LIMIT IN/ && /Anywhere/ {sub(/\/.*/,"",$1); printf "%s ",$1}' < <(printf '%s\n' "$st"))"
+      UFW_ALLOW_UDP=" $(awk '/ALLOW IN|LIMIT IN/ && /Anywhere/ && $1 !~ /\/tcp/ {sub(/\/.*/,"",$1); printf "%s ",$1}' < <(printf '%s\n' "$st"))"
+      UFW_ALLOW=" $(awk '/ALLOW IN|LIMIT IN/ && /Anywhere/ && $1 !~ /\/udp/ {sub(/\/.*/,"",$1); printf "%s ",$1}' < <(printf '%s\n' "$st"))"
       if [ $UFW_DEFAULT_DENY = 1 ]; then emit pass medium net.firewall "ufw active, default deny; open to anywhere:$UFW_ALLOW"
       else emit fail medium net.firewall "ufw active but default incoming policy is allow"; fi
+      check_firewall_v6
       return
     fi
   fi
   if { have nft && nft list ruleset 2>/dev/null | grep -Eq 'hook input .*policy drop'; } ||
     { have iptables && iptables -S INPUT 2>/dev/null | grep -Eq '^-P INPUT DROP|-j (DROP|REJECT)'; }; then
     emit pass medium net.firewall "custom nftables/iptables input filtering found; verify with an external probe"
+    check_firewall_v6
   else emit fail medium net.firewall "no active host firewall (a provider firewall is not visible from here)"; fi
 }
 
 # judge_port ADDR PORT CONTAINER_PORT SOURCE VIA_DOCKER
 judge_port() {
-  local addr="$1" port="$2" svc="$3" src="$4" docker="$5" kind name how st=fail target
+  local addr="$1" port="$2" svc="$3" src="$4" docker="$5" kind name how st=fail target id
   kind=$(kind_of "$svc"); name=$(service_name "$svc")
   if [ "$docker" = 1 ]; then
     how="published by Docker"; [ $UFW_ACTIVE = 1 ] && how="$how, bypasses ufw"
@@ -203,21 +273,34 @@ judge_port() {
   elif [ $UFW_DEFAULT_DENY = 1 ]; then
     case "$UFW_ALLOW" in *" $port "* | *" Anywhere "*) how="allowed by ufw" ;; *) st=pass; how="blocked by ufw" ;; esac
   else how="no ufw filtering"; fi
+  local web=$st
+  target=$HOST_IP; case "$addr" in 0.0.0.0 | '*' | '::' | '[::]' | '') ;; *) target=${addr#[}; target=${target%]} ;; esac
   case "$kind" in
     data)
       [ $st = fail ] && ENTRY=1
       emit $st high net.public_datastore "$name $addr:$port ($src): $how"
       if [ "$name" = redis ] && [ $st != pass ]; then
-        target=$HOST_IP; case "$addr" in 0.0.0.0 | '*' | '::' | '[::]' | '') ;; *) target=$addr ;; esac
         if redis_open "$target" "$port"; then emit $st critical redis.noauth "$addr:$port ($src) answered PING without a password"
         else emit pass critical redis.noauth "$addr:$port ($src) did not answer unauthenticated PING"; fi
+      elif [ $st != pass ]; then
+        id=""
+        [ "$name" = mongodb ] && mongo_open "$target" "$port" && id="MongoDB lists its databases"
+        if [ "$name" = elasticsearch ] && have curl && [ -n "$target" ]; then
+          http_get "http://$target:$port/"; [ "$CODE" = 200 ] && body_has '"cluster_name"' && id="Elasticsearch answers"
+        fi
+        [ -n "$id" ] && emit $st critical db.noauth "$addr:$port ($src): $id without a password"
       fi ;;
     dockerapi) [ $st = fail ] && ENTRY=1; emit $st critical net.docker_api "$addr:$port ($src): $how" ;;
     swarm) [ $st = pass ] || st=warn; emit $st medium net.swarm "$name $addr:$port ($src): $how; only cluster nodes need it" ;;
-    admin) [ $st = pass ] || st=warn; emit $st medium net.public_admin "$name $addr:$port ($src): $how" ;;
-    *) emit info - net.listener "$addr:$port ($src): $how" ;;
+    admin) [ $st = pass ] || st=warn; emit $st medium net.public_admin "$name $addr:$port ($src): $how"
+      [ $st = pass ] || inspect_http $web "$target" "$port" "$src" ;;
+    *) emit info - net.listener "$addr:$port ($src): $how"
+      [ $st = pass ] || [ "$src" = sshd ] || inspect_http $web "$target" "$port" "$src" ;;
   esac
 }
+
+# Domains from Traefik Host() rules on stdin.
+host_rules() { grep -oE 'Host\([^)]*\)' | grep -oE '[A-Za-z0-9.-]+\.[A-Za-z]{2,}' | tr '\n' ' '; }
 
 # Control over the host is only the second step of an attack, so its severity follows how
 # an attacker could get into the container. Names and images are not trusted as a signal.
@@ -265,12 +348,19 @@ check_docker() {
       case " ${c_ports[$c]}" in *" $hport "*) ;; *) c_ports[$c]="${c_ports[$c]}$hport " ;; esac
       # The IPv6 wildcard duplicates the IPv4 row.
       [ "$hip" = :: ] && continue
+      case "$cport" in */udp) DOCKER_UDP="$DOCKER_UDP$hport "; judge_udp "${hip:-0.0.0.0}" "$hport" "container $name" 1 ;; esac
       case "$cport" in */tcp) judge_port "${hip:-0.0.0.0}" "$hport" "${cport%/tcp}" "container $name" 1 ;; esac
     done < <(printf '%s\n' "$ports")
     if docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$c" 2>/dev/null | grep -qx 'POSTGRES_HOST_AUTH_METHOD=trust'; then
       emit fail high postgres.trust "$name accepts any password (POSTGRES_HOST_AUTH_METHOD is trust)"
       [ -n "${c_ports[$c]}" ] && ENTRY=1
     fi
+    if docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$c" 2>/dev/null |
+      awk -F= '/^(MYSQL|MARIADB)_ALLOW_EMPTY_(ROOT_)?PASSWORD=./{e=1} /^(MYSQL|MARIADB)_ROOT_PASSWORD(_FILE|_HASH)?=./{p=1} END{exit !(e&&!p)}'; then
+      if [ -n "${c_ports[$c]}" ]; then ENTRY=1; emit fail critical db.noauth "$name (${c_ports[$c]% }): MySQL was set up with an empty root password and is public"
+      else emit warn medium db.noauth "$name: MySQL was set up with an empty root password; not public"; fi
+    fi
+    DOMAINS="$DOMAINS $(docker inspect -f '{{range $k,$v := .Config.Labels}}{{println $v}}{{end}}' "$c" 2>/dev/null | host_rules)"
     c_entry[$c]=$ENTRY
     [ -n "${c_ports[$c]}" ] && public_nets="$public_nets$nets "
   done
@@ -305,6 +395,34 @@ check_docker() {
   emit info - docker.present "$n running containers"
 }
 
+# judge_udp ADDR PORT SOURCE VIA_DOCKER
+judge_udp() {
+  local name how why="often abused for attacks on others"
+  case "$2" in
+    53) name=dns ;; 69) name=tftp ;; 111) name=rpcbind ;; 123) name=ntp ;; 161) name=snmp ;; 389) name=ldap ;;
+    1900) name=ssdp ;; 11211) name=memcached ;; 4789) name="docker overlay" why="only cluster nodes need it" ;; *) return ;;
+  esac
+  if [ "$4" = 1 ]; then how="published by Docker"
+  elif [ $UFW_DEFAULT_DENY = 1 ]; then
+    case "$UFW_ALLOW_UDP" in *" $2 "* | *" Anywhere "*) how="allowed by ufw" ;; *) emit pass medium net.public_udp "$name $1:$2/udp ($3): blocked by ufw"; return ;; esac
+  else how="no ufw filtering"; fi
+  emit warn medium net.public_udp "$name $1:$2/udp ($3): $how; $why"
+}
+
+check_udp() {
+  local addr port proc local_addr seen=" "
+  have ss || return
+  while read -r _ _ _ local_addr _ proc; do
+    [ -n "${local_addr:-}" ] || continue
+    port=${local_addr##*:}; addr=${local_addr%:*}
+    case "$addr" in 127.* | '[::1]' | *%lo) continue ;; esac
+    case "$DOCKER_UDP$seen" in *" $port "*) continue ;; esac
+    seen="$seen$port "
+    proc=$(sed -nE 's/.*\(\("([^"]+)".*/\1/p' < <(printf '%s\n' "${proc:-}"))
+    judge_udp "$addr" "$port" "${proc:-kernel or unknown}" 0
+  done < <(ss -Hlunp 2>/dev/null)
+}
+
 check_listeners() {
   local addr port proc rows seen=" "
   have ss || { emit skip high net.listeners "ss not found"; return; }
@@ -321,7 +439,7 @@ check_listeners() {
   done < <(printf '%s\n' "$rows")
 }
 
-check_postgres() {
+check_databases() {
   local f bad="" found=0
   for f in /etc/postgresql/*/*/pg_hba.conf; do
     [ -e "$f" ] || continue; found=1
@@ -329,24 +447,38 @@ check_postgres() {
     awk '/^host/ && $NF=="trust" && $4 !~ /^(127\.|::1|localhost|samehost)/{f=1} END{exit !f}' "$f" && bad="$bad$f "
   done
   [ $found = 1 ] && verdict high postgres.trust "${bad:+trust for remote hosts in $bad}" "no remote trust rules"
+  bad=$(grep -rlsE '^[[:space:]]*skip[-_]grant[-_]tables' /etc/mysql /etc/my.cnf /etc/my.cnf.d 2>/dev/null | tr '\n' ' ')
+  [ -n "$bad" ] && emit fail high db.noauth "MySQL password checks are turned off by skip-grant-tables in $bad"
 }
 
 check_web() {
-  local roots r f code hit="" soft=""
-  [ -d /etc/nginx ] || [ -d /etc/apache2 ] || { emit info - web.present "no nginx/apache config on host"; return; }
-  roots=$(cat /etc/nginx/nginx.conf /etc/nginx/sites-enabled/* /etc/nginx/conf.d/*.conf /etc/apache2/sites-enabled/* 2>/dev/null |
-    sed 's/#.*//' | grep -oE '(^|[;{[:space:]])(root|DocumentRoot)[[:space:]]+"?/[^;"[:space:]]*' | grep -oE '/.*' | sort -u)
+  local conf roots r f d p x n=0 soft="" caddy=/etc/caddy/Caddyfile
+  conf=$(cat /etc/nginx/nginx.conf /etc/nginx/sites-enabled/* /etc/nginx/conf.d/*.conf /etc/apache2/sites-enabled/* $caddy /etc/caddy/conf.d/* /etc/caddy/sites-enabled/* 2>/dev/null | sed 's/#.*//')
+  roots=$(printf '%s\n' "$conf" | grep -oE '(^|[;{[:space:]])(root|DocumentRoot)[[:space:]]+(\*[[:space:]]+)?"?/[^;"[:space:]]*' | grep -oE '/.*' | sort -u)
+  DOMAINS="$DOMAINS $(printf '%s\n' "$conf" | grep -oE '(server_name|ServerName|ServerAlias)[[:space:]][^;]*' | tr -s ' \t' '\n')"
+  [ -r $caddy ] && DOMAINS="$DOMAINS $(grep -E '^[^[:space:]#({].*\{' $caddy | tr -s ' ,{' '\n' | sed -E 's#^https?://##; s/:[0-9]+$//')"
+  DOMAINS="$DOMAINS $(cat /etc/dokploy/traefik/dynamic/*.yml /data/coolify/proxy/dynamic/*.y*ml 2>/dev/null | host_rules)"
+
+  # Sites are often visible only under their own name, so ask this host for each of them.
+  if [ -n "$HOST_IP" ] && have curl; then
+    while read -r d; do
+      n=$((n + 1)); [ $n -le 25 ] && [ $SECONDS -lt 120 ] || { emit skip low web.domains "only the first sites were checked"; break; }
+      for p in 443 80; do
+        case "$WEB_PORTS" in *" $p "*) ;; *) continue ;; esac
+        if [ $p = 443 ]; then x=$(leaks "https://$d" "$d" 443); else x=$(leaks "http://$d" "$d" 80); fi
+        [ -n "$x" ] && { WEB_HITS="$WEB_HITS$d $x"; break; }
+      done
+    done < <(printf '%s\n' "$DOMAINS" | tr -s ' ' '\n' | grep -E '^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$' | sort -u)
+  fi
   while read -r r; do
     [ -d "$r" ] || continue
-    for f in .env .git/HEAD; do
-      [ -e "$r/$f" ] || continue
-      code=$(curl -ks -o /dev/null -m 3 -w '%{http_code}' "http://127.0.0.1/$f" 2>/dev/null)
-      if [ "$code" = 200 ]; then hit="$hit$r/$f "; else soft="$soft$r/$f "; fi
-    done
+    for f in .env .git/HEAD; do [ -e "$r/$f" ] && soft="$soft$r/$f "; done
   done < <(printf '%s\n' "$roots")
-  if [ -n "$hit" ]; then emit fail critical web.exposed_files "in web root, and the default site returns 200 for that path: $hit"
-  elif [ -n "$soft" ]; then emit warn high web.exposed_files "in web root, not served by the default site; check each vhost: $soft"
-  else emit pass critical web.exposed_files "no .env or .git in web roots"; fi
+
+  if [ -n "$WEB_HITS" ]; then emit fail critical web.exposed_files "anyone can download: $WEB_HITS${soft:+; in web roots: $soft}"
+  elif [ -n "$WEB_WARN$soft" ]; then emit warn high web.exposed_files "secret files near the web: $WEB_WARN$soft; no public site returned them in this check"
+  elif [ "$WEB_PORTS" = " " ]; then emit info - web.present "no public website found"
+  else emit pass critical web.exposed_files "no .env or .git from the sites on:$WEB_PORTS"; fi
 }
 
 check_files() {
@@ -395,12 +527,20 @@ check_agents() {
 
 main() {
   local grade note=""
-  printf '# breachpath 0.3.1\n# status\tseverity\tcheck\tevidence\n'
+  [ "${1:-}" = --progress ] && PROGRESS=1
+  printf '# breachpath 0.4.0\n# status\tseverity\tcheck\tevidence\n'
   [ "$(uname -s)" = Linux ] || { echo "breachpath: Linux only" >&2; exit 2; }
-  HOST_IP=$(hostname -I 2>/dev/null | awk '{print $1}')
+  HOST_IP=$(hostname -I 2>/dev/null | tr ' ' '\n' | awk '/\./{print; f=1; exit} NF&&!a{a=$0} END{if(!f)print a}')
+  PUBLIC_V6=$(ip -6 -o addr show scope global 2>/dev/null | awk '!/temporary|deprecated/{sub(/\/.*/,"",$4); if ($4 ~ /^[23]/) {print $4; exit}}')
+  [ -n "$PUBLIC_V6" ] && emit info - net.ipv6 "$PUBLIC_V6"
   [ "$(id -u)" = 0 ] || emit skip high run.root "not root: results are incomplete"
-  check_system; check_accounts; check_ssh; check_firewall
-  check_docker; check_listeners; check_postgres; check_web; check_files; check_agents
+  step "system and updates"; check_system
+  step "accounts and SSH"; check_accounts; check_ssh
+  step "firewall"; check_firewall
+  step "Docker"; check_docker
+  step "open services"; check_listeners; check_udp; check_databases
+  step "websites"; check_web
+  step "files and jobs"; check_files; check_agents
   if [ $N_CRIT -gt 0 ]; then grade=F
   elif [ "$(id -u)" != 0 ]; then grade='?'
   elif [ $N_HIGH -ge 2 ]; then grade=D

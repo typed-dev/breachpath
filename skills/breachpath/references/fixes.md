@@ -13,6 +13,15 @@ If only other containers use it, remove `ports` entirely. Check that data lives 
 ## Redis without a password
 Bind to loopback first. Then add `requirepass` or an ACL, and update clients in the same change or they will fail. The user generates and enters the password; keep it out of chat.
 
+## Databases without a password
+Close the port first (see above). MongoDB: create an administrator, then turn on `security.authorization`. MySQL: set a root password. Elasticsearch: turn on `xpack.security`. Update clients in the same change; the user enters passwords, not you.
+
+## Open control panel
+Bind the port to loopback and use an SSH tunnel. If Portainer or n8n was unclaimed on a public port, check whether a stranger already created an account. Traefik: remove `--api.insecure` or `api.insecure: true`.
+
+## IPv6 not filtered
+Use the guard. With ufw set `IPV6=yes` in `/etc/default/ufw` and run `ufw reload`; check with `ip6tables -S INPUT`. With custom rules, repeat the IPv4 policy for IPv6, keeping ICMPv6 allowed.
+
 ## docker.sock in a container
 Remove the mount if unused. Traefik, Portainer, Coolify and Dokploy need it: then keep it, keep the panel off the public internet, or put a filtering socket proxy in front.
 

@@ -42,14 +42,18 @@ lab() { # tag mode
   local reach; reach=$(docker run --rm --label "$ID" --network "$ID" -v "$PWD/$S:/s:ro" --entrypoint bash "breachpath-lab:$1" /s/probe.sh "$C" 22 5432 6379 | tr '\n' ' ')
   # The CLI sees a stand-in ssh that enters the lab container.
   local sh="$OUT/bin-$L"; mkdir -p "$sh"
-  printf '#!/usr/bin/env bash\nexec docker exec -i %s bash -c "${@: -1}"\n' "$C" >"$sh/ssh"; chmod +x "$sh/ssh"
-  local cli; cli=$(PATH="$sh:$PATH" node bin/breachpath.mjs --no-probe root@lab 2>&1)
+  printf '#!/usr/bin/env bash\n[ "$1" = -G ] && exit 0\n[[ "$*" == *ops@lab* ]] && user="-u ops"\nexec docker exec -i ${user:-} %s bash -c "${@: -1}"\n' "$C" >"$sh/ssh"; chmod +x "$sh/ssh"
+  local cli; cli=$(PATH="$sh:$PATH" node bin/breachpath.mjs --no-probe --no-save root@lab 2>&1)
   if [ "$2" = vulnerable ]; then
     grep -q 'Grade: F' <<<"$cli" && grep -q 'internet → Redis → root on the host' <<<"$cli" && ok "npx report shows the path" || bad "npx report: $cli"
     [ "$reach" = "open 22 open 6379 not-open 5432 " ] && ok "outside view: Redis reachable despite ufw" || bad "outside view: $reach"
     row fail redis.noauth 'without a password'; row fail net.public_datastore 'redis .*bypasses ufw'
     row fail net.public_datastore 'mysql .*swarm service ingress-db'; row pass net.swarm ':2377 .*blocked by ufw'
     row fail docker.host_access 'cache controls the host .*weak public entry'; row fail ssh.root_login password; row fail ssh.password_auth yes
+    row fail web.exposed_files ':8088 .container blog. /.env'; row fail web.exposed_files 'shop.lab.test /.env'
+    row fail panel.open 'Portainer without an administrator'; row fail db.noauth 'empty root password and is public'
+    row fail net.firewall_ipv6 'IPv6 is not'; row warn net.public_udp 'snmp .*allowed by ufw'
+    PATH="$sh:$PATH" node bin/breachpath.mjs --no-probe --no-save --fail-below D root@lab >/dev/null 2>&1; [ $? = 1 ] && ok "--fail-below fails" || bad "--fail-below exit code"
     row fail web.exposed_files '/var/www/site/.env'; row fail files.env_readable /srv/app/.env
     row fail files.root_jobs /opt/jobs/backup.sh; row fail files.suid_shell /usr/local/bin/find
     row fail sys.auto_updates 'not enabled'; row warn acct.docker_group deploy
@@ -67,6 +71,9 @@ lab() { # tag mode
     grep -qE '^(fail|warn|skip)' "$R" && bad "false positives: $(grep -E '^(fail|warn|skip)' "$R")" || ok "no findings"
     grep -q '^# grade A critical' "$R" && ok "grade A" || bad "$(tail -1 "$R")"
     grep -q 'Grade: A' <<<"$cli" && grep -q 'No known attack path' <<<"$cli" && ok "npx report is clean" || bad "npx report: $cli"
+    row pass net.firewall_ipv6 filtered; row pass net.public_udp 'blocked by ufw'
+    PATH="$sh:$PATH" node bin/breachpath.mjs --no-probe --no-save --fail-below B root@lab >/dev/null 2>&1 && ok "--fail-below passes" || bad "--fail-below exit code"
+    local pw; pw=$(PATH="$sh:$PATH" python3 test/sudo.py) && ok "sudo password: wrong refused, right accepted, neither shown" || bad "sudo: $pw"
     guard
   fi
 }
@@ -120,4 +127,4 @@ cat "$OUT"/[1-9]
 [ -n "${KEEP_REPORTS:-}" ] && mkdir -p "$KEEP_REPORTS" && cp "$OUT"/*.tsv "$KEEP_REPORTS"
 fails=$(cat "$OUT"/[1-9] | grep -c '^FAIL'); oks=$(cat "$OUT"/[1-9] | grep -cE '^ok {3}')
 echo "passed=$oks failed=$fails"
-[ "$fails" = 0 ] && [ "$oks" -ge 83 ]
+[ "$fails" = 0 ] && [ "$oks" -ge 105 ]
