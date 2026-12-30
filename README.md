@@ -32,13 +32,12 @@ An agent skill for Claude Code, Codex, Cursor and other tools that read `SKILL.m
 
 `ufw status` says only ports 22 and 80 are open. The server can still be taken over:
 
-```mermaid
-flowchart LR
-  I([Internet]) -->|"Docker publishes :6379 past ufw"| R[Redis]
-  R -->|no password| C[Container running as root]
-  C -->|docker.sock is mounted| H([Root on the host])
-  style H fill:#c62828,color:#fff,stroke:#c62828
-```
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/path-dark.svg">
+    <img alt="Attack path: ufw blocks port 6379, but Docker publishes Redis past it. Redis has no password, its container mounts docker.sock, and that gives root on the host." src="assets/path-light.svg" width="760">
+  </picture>
+</p>
 
 ```
 Grade: F
@@ -131,4 +130,4 @@ Audit only servers you own or have permission to test.
 
 ## License
 
-[MIT](LICENSE). The repository contains no third-party code. The banner lettering is outlined from [Inter](https://github.com/rsms/inter) (SIL OFL 1.1). The tests download Ubuntu packages and the Redis and ShellCheck images, which keep their own licenses.
+[MIT](LICENSE). The repository contains no third-party code. The lettering in the banner and diagram is outlined from [Inter](https://github.com/rsms/inter) (SIL OFL 1.1). The tests download Ubuntu packages and the Redis and ShellCheck images, which keep their own licenses.
