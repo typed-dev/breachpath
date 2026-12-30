@@ -59,7 +59,7 @@ Grade: F (from the collector; add "incomplete" if checks were skipped)
 1. CRITICAL, confirmed: internet → root in 3 steps
    1. Redis is reachable on :6379; Docker publishes it past ufw  [net.public_datastore, probe]
    2. It has no password                                          [redis.noauth]
-   3. Its container runs as root and mounts docker.sock → host root [docker.sock_mount]
+   3. Its container runs as root and mounts docker.sock → host root [docker.host_access]
    Fix: bind the port to 127.0.0.1 (one line). Recreates the container.
 
 Also worth fixing: ...

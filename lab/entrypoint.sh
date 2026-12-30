@@ -55,5 +55,14 @@ if [ "$mode" = vulnerable ]; then
 else
   docker run -d --name cache -p 127.0.0.1:6379:6379 redis:7-alpine >/dev/null
 fi
+if [ "$mode" = panel ]; then
+  # The shape of a Dokploy or Coolify host: public proxy, app behind it, private monitoring.
+  sock=/var/run/docker.sock
+  idle() { docker run -d --entrypoint sleep "$@" redis:7-alpine infinity >/dev/null; }
+  docker network create web >/dev/null; docker network create monitoring >/dev/null
+  idle --name proxy --network web -p 443:443 -v $sock:$sock
+  idle --name app --network web --privileged
+  idle --name agent --network monitoring --privileged -v $sock:$sock:ro -v /:/host:ro
+fi
 touch /run/lab-ready
 exec sleep infinity

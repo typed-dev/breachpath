@@ -7,7 +7,7 @@ export LC_ALL=C PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/b
 
 N_CRIT=0 N_HIGH=0 N_MED=0 N_SKIP=0
 UFW_ACTIVE=0 UFW_DEFAULT_DENY=0 UFW_ALLOW=" " HOST_IP="" PW_LOGIN=0
-DOCKER_PORTS=" "
+DOCKER_PORTS=" " ENTRY=0
 
 have() { command -v "$1" >/dev/null 2>&1; }
 
@@ -199,21 +199,26 @@ judge_port() {
   else how="no ufw filtering"; fi
   case "$kind" in
     data)
+      [ $st = fail ] && ENTRY=1
       emit $st high net.public_datastore "$name $addr:$port ($src): $how"
       if [ "$name" = redis ] && [ $st != pass ]; then
         target=$HOST_IP; case "$addr" in 0.0.0.0 | '*' | '::' | '[::]' | '') ;; *) target=$addr ;; esac
         if redis_open "$target" "$port"; then emit $st critical redis.noauth "$addr:$port ($src) answered PING without a password"
         else emit pass critical redis.noauth "$addr:$port ($src) did not answer unauthenticated PING"; fi
       fi ;;
-    dockerapi) emit $st critical net.docker_api "$addr:$port ($src): $how" ;;
+    dockerapi) [ $st = fail ] && ENTRY=1; emit $st critical net.docker_api "$addr:$port ($src): $how" ;;
     swarm) [ $st = pass ] || st=warn; emit $st medium net.swarm "$name $addr:$port ($src): $how; only cluster nodes need it" ;;
     admin) [ $st = pass ] || st=warn; emit $st medium net.public_admin "$name $addr:$port ($src): $how" ;;
     *) emit info - net.listener "$addr:$port ($src): $how" ;;
   esac
 }
 
+# Control over the host is only the second step of an attack, so its severity follows how
+# an attacker could get into the container. Names and images are not trusted as a signal.
 check_docker() {
   local ids c name pid uid priv net mounts src ports line hip hport cport sock_mode n=0
+  local strong weak nets public_nets=" " x how
+  local -A c_name c_strong c_weak c_nets c_ports c_entry
   have docker || { emit info - docker.present "docker not installed"; return; }
   if ! ids=$(timeout 10 docker ps -q 2>/dev/null); then emit skip high docker.present "docker installed but not reachable"; return; fi
   sock_mode=$(stat -Lc %a /var/run/docker.sock 2>/dev/null || echo 0)
@@ -221,35 +226,66 @@ check_docker() {
   else emit pass high docker.sock_perms "mode $sock_mode"; fi
 
   for c in $ids; do
-    n=$((n + 1))
+    n=$((n + 1)) strong="" weak=""
     IFS='|' read -r name pid priv net < <(docker inspect -f '{{.Name}}|{{.State.Pid}}|{{.HostConfig.Privileged}}|{{.HostConfig.NetworkMode}}' "$c" 2>/dev/null)
     name=${name#/}; uid=$(stat -c %u "/proc/$pid" 2>/dev/null || echo '?')
-    emit info - docker.container "$name: main process uid $uid, network $net"
-    [ "$priv" = true ] && emit fail high docker.privileged "$name is privileged"
+    nets=$(docker inspect -f '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}' "$c" 2>/dev/null)
+    emit info - docker.container "$name: main process uid $uid, networks ${nets:-$net}"
+    [ "$priv" = true ] && strong="privileged, "
     mounts=$(docker inspect -f '{{range .Mounts}}{{if eq .Type "bind"}}{{.Source}}|{{.RW}}{{println}}{{end}}{{end}}' "$c" 2>/dev/null)
     while IFS='|' read -r src line; do
       case "$src" in
         '') ;;
         */docker.sock | */containerd.sock)
           # A read-only bind does not restrict the API behind the socket.
-          if [ "$uid" = 0 ]; then emit fail high docker.sock_mount "$name mounts ${src##*/} and runs as root: code execution inside = host root"
-          else emit warn high docker.sock_mount "$name mounts ${src##*/}; main process uid $uid, check its groups"; fi ;;
+          if [ "$uid" = 0 ]; then strong="$strong${src##*/} as root, "
+          else weak="$weak${src##*/} as uid $uid (check its groups), "; fi ;;
         / | /etc | /root | /root/.ssh | /home | /var | /var/run | /run | /var/lib/docker | /boot | /proc | /sys)
-          if [ "$line" = true ]; then emit fail high docker.host_mount "$name mounts host $src read-write"
-          else emit warn medium docker.host_mount "$name mounts host $src read-only"; fi ;;
+          if [ "$line" = true ]; then strong="${strong}host $src read-write, "
+          else weak="${weak}host $src read-only, "; fi ;;
       esac
     done <<<"$mounts"
-    docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$c" 2>/dev/null | grep -qx 'POSTGRES_HOST_AUTH_METHOD=trust' &&
-      emit fail high postgres.trust "$name accepts any password (POSTGRES_HOST_AUTH_METHOD is trust)"
+    c_name[$c]=$name c_strong[$c]=$strong c_weak[$c]=$weak c_nets[$c]=$nets c_ports[$c]="" c_entry[$c]=0
+    # Only services with ingress ports join the ingress network.
+    case " $nets" in *" ingress "*) c_ports[$c]="via swarm ingress " ;; esac
+    [ "$net" = host ] && c_ports[$c]="host network "
+
+    ENTRY=0
     ports=$(docker inspect -f '{{range $p,$b := .NetworkSettings.Ports}}{{range $b}}{{$p}}|{{.HostIp}}|{{.HostPort}}{{println}}{{end}}{{end}}' "$c" 2>/dev/null)
     while IFS='|' read -r cport hip hport; do
-      case "$cport" in */tcp) ;; *) continue ;; esac
-      DOCKER_PORTS="$DOCKER_PORTS$hport "
+      [ -n "$cport" ] || continue
+      case "$cport" in */tcp) DOCKER_PORTS="$DOCKER_PORTS$hport " ;; esac
+      case "$hip" in 127.* | ::1) continue ;; esac
+      case " ${c_ports[$c]}" in *" $hport "*) ;; *) c_ports[$c]="${c_ports[$c]}$hport " ;; esac
       # The IPv6 wildcard duplicates the IPv4 row.
-      case "$hip" in 127.* | ::1 | ::) continue ;; esac
-      judge_port "${hip:-0.0.0.0}" "$hport" "${cport%/tcp}" "container $name" 1
+      [ "$hip" = :: ] && continue
+      case "$cport" in */tcp) judge_port "${hip:-0.0.0.0}" "$hport" "${cport%/tcp}" "container $name" 1 ;; esac
     done <<<"$ports"
+    if docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$c" 2>/dev/null | grep -qx 'POSTGRES_HOST_AUTH_METHOD=trust'; then
+      emit fail high postgres.trust "$name accepts any password (POSTGRES_HOST_AUTH_METHOD is trust)"
+      [ -n "${c_ports[$c]}" ] && ENTRY=1
+    fi
+    c_entry[$c]=$ENTRY
+    [ -n "${c_ports[$c]}" ] && public_nets="$public_nets$nets "
   done
+
+  for c in $ids; do
+    strong=${c_strong[$c]} weak=${c_weak[$c]} name=${c_name[$c]}
+    [ -n "$strong$weak" ] || continue
+    how=""
+    if [ -n "${c_ports[$c]}" ]; then how="public: ${c_ports[$c]% }"
+    else
+      for x in ${c_nets[$c]}; do
+        case "$public_nets" in *" $x "*) how="shares network $x with a public container" ;; esac
+      done
+    fi
+    x="$strong$weak"; x=${x%, }
+    if [ -z "$strong" ]; then emit warn medium docker.host_access "$name sees the host: $x; ${how:-not public}"
+    elif [ "${c_entry[$c]}" = 1 ]; then emit fail high docker.host_access "$name controls the host ($x) and has a weak public entry (${how#public: })"
+    elif [ -n "$how" ]; then emit fail medium docker.host_access "$name controls the host ($x); $how; no weak entry found, so a bug in it is needed"
+    else emit warn medium docker.host_access "$name controls the host ($x); not public and shares no network with a public container"; fi
+  done
+
   # Swarm ingress ports are absent from docker inspect of the containers.
   for c in $(docker service ls -q 2>/dev/null); do
     name=$(docker service inspect -f '{{.Spec.Name}}' "$c" 2>/dev/null)
@@ -353,7 +389,7 @@ check_agents() {
 
 main() {
   local grade note=""
-  printf '# breachpath 0.1.0\n# status\tseverity\tcheck\tevidence\n'
+  printf '# breachpath 0.2.0\n# status\tseverity\tcheck\tevidence\n'
   [ "$(uname -s)" = Linux ] || { echo "breachpath: Linux only" >&2; exit 2; }
   HOST_IP=$(hostname -I 2>/dev/null | awk '{print $1}')
   [ "$(id -u)" = 0 ] || emit skip high run.root "not root: results are incomplete"

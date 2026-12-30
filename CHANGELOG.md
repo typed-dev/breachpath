@@ -2,6 +2,11 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [SemVer](https://semver.org).
 
+## 0.2.0
+
+- One `docker.host_access` row per container replaces `docker.sock_mount`, `docker.privileged` and `docker.host_mount`
+- Its severity now depends on how an attacker could get in: high with a weak public entry, medium if the container is public or shares a network with one that is, otherwise a warning that does not affect the grade. A usual Traefik setup no longer drops a server to C or D
+
 ## 0.1.0
 
 First version.

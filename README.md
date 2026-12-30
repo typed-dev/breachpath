@@ -106,6 +106,8 @@ You get the facts and the grade. Connecting them into paths is the agent's job.
 | Upkeep | Security updates, automatic updates, reboots, end of life |
 | AI agents | Agents running without approvals |
 
+A container that controls the host, such as Traefik with `docker.sock`, counts by how an attacker could get into it: high with a weak public entry, medium if it is public or next to a public container, otherwise only a warning.
+
 **Grade.** Any critical failure: F. Two or more high: D. One high, or three medium: C. One or two medium: B. Otherwise A. Skipped checks mark the grade incomplete; without root there is no grade unless something critical is found.
 
 ## Limits

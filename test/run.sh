@@ -39,12 +39,18 @@ lab() { # tag mode
     [ "$reach" = "open 22 open 6379 not-open 5432 " ] && ok "outside view: Redis reachable despite ufw" || bad "outside view: $reach"
     row fail redis.noauth 'without a password'; row fail net.public_datastore 'redis .*bypasses ufw'
     row fail net.public_datastore 'mysql .*swarm service ingress-db'; row pass net.swarm ':2377 .*blocked by ufw'
-    row fail docker.sock_mount 'host root'; row fail ssh.root_login password; row fail ssh.password_auth yes
+    row fail docker.host_access 'cache controls the host .*weak public entry'; row fail ssh.root_login password; row fail ssh.password_auth yes
     row fail web.exposed_files '/var/www/site/.env'; row fail files.env_readable /srv/app/.env
     row fail files.root_jobs /opt/jobs/backup.sh; row fail files.suid_shell /usr/local/bin/find
     row fail sys.auto_updates 'not enabled'; row warn acct.docker_group deploy
     grep -q '^fail.critical.fake' "$R" && bad "hostile file name forged a row" || ok "hostile file name cannot forge a row"
     grep -q '^# grade F' "$R" && ok "grade F" || bad "$(tail -1 "$R")"
+  elif [ "$2" = panel ]; then
+    row fail docker.host_access 'proxy controls .*public: 443; no weak entry'
+    row fail docker.host_access 'app controls .*shares network web'
+    row warn docker.host_access 'agent controls .*not public'
+    [ "$(grep -cE '^(fail|warn)' "$R")" = 3 ] && ok "one row per container" || bad "rows: $(grep -E '^(fail|warn)' "$R")"
+    grep -q '^# grade B critical=0 high=0 medium=2' "$R" && ok "grade B" || bad "$(tail -1 "$R")"
   else
     [ "$reach" = "open 22 not-open 5432 not-open 6379 " ] && ok "outside view: only SSH" || bad "outside view: $reach"
     grep -qE '^(fail|warn|skip)' "$R" && bad "false positives: $(grep -E '^(fail|warn|skip)' "$R")" || ok "no findings"
@@ -93,11 +99,12 @@ lint() {
   if docker run --rm -v "$PWD:/mnt:ro" koalaman/shellcheck:stable -S warning $S/*.sh lab/entrypoint.sh test/run.sh; then echo "ok   shellcheck"; else echo "FAIL shellcheck"; fi
 }
 lint >"$OUT/5" 2>&1 &
+lab 24.04 panel >"$OUT/8" 2>&1 &
 systemd_guard >"$OUT/6" 2>&1 &
 nonroot >"$OUT/7" 2>&1 &
 wait
-cat "$OUT"/[1-7]
+cat "$OUT"/[1-8]
 [ -n "${KEEP_REPORTS:-}" ] && mkdir -p "$KEEP_REPORTS" && cp "$OUT"/*.tsv "$KEEP_REPORTS"
-fails=$(cat "$OUT"/[1-7] | grep -c '^FAIL'); oks=$(cat "$OUT"/[1-7] | grep -c '^ok')
+fails=$(cat "$OUT"/[1-8] | grep -c '^FAIL'); oks=$(cat "$OUT"/[1-8] | grep -c '^ok')
 echo "passed=$oks failed=$fails"
-[ "$fails" = 0 ] && [ "$oks" -ge 63 ]
+[ "$fails" = 0 ] && [ "$oks" -ge 72 ]

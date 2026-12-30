@@ -20,10 +20,9 @@ Each row links facts to what an attacker gains. A path needs an entry, zero or m
 
 | Facts | From → to |
 |---|---|
-| `docker.sock_mount` fail | Code in that container → host root. A read-only mount does not help |
-| `docker.sock_mount` warn | Only if the process can open the socket (group membership) |
-| `docker.privileged` fail | Code in that container → host root |
-| `docker.host_mount` fail | Code in that container → writes to host files |
+| `docker.host_access` fail high | The container has a weak public entry → host root. Usually a confirmed path |
+| `docker.host_access` fail medium | Code in that container → host root, but only through an unknown bug in it: possible, never confirmed |
+| `docker.host_access` warn | Not public. A pivot only if another path reaches it. "Sees the host" means read access, or a socket the process may not be able to open |
 | `docker.sock_perms` fail | Any local user → host root |
 | `acct.docker_group` warn | That user → host root |
 | `acct.sudo_nopasswd` warn | That user → root |
@@ -35,6 +34,7 @@ Each row links facts to what an attacker gains. A path needs an entry, zero or m
 
 ## Common mistakes
 
+- **Traefik, Portainer, Dokploy and Coolify need `docker.sock`.** Do not call that a hole or ask to remove it. Suggest updates, keeping panels private, or a socket proxy.
 - **Docker and ufw.** Published Docker ports are handled before ufw's rules, so `ufw deny 6379` does nothing for them.
 - **A container is a boundary.** Code execution in an unprivileged container with no socket or sensitive mounts is not host root. End the path there.
 - **`warn` is context.** `NOPASSWD` sudo is the default on cloud images. Use it as a pivot, not as a headline.
