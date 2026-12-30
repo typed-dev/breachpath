@@ -1,5 +1,9 @@
-<!-- banner -->
-<h1 align="center">breachpath</h1>
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.svg">
+    <img alt="breachpath" src="assets/banner-light.svg" width="760">
+  </picture>
+</h1>
 
 <p align="center"><b>Lynis gives you 200 warnings. breachpath shows the few ways your server would actually be hacked,<br>and closes them without locking you out.</b></p>
 
@@ -121,4 +125,4 @@ Audit only servers you own or have permission to test.
 
 ## License
 
-[MIT](LICENSE). The repository contains no third-party code. The tests download Ubuntu packages and the Redis and ShellCheck images, which keep their own licenses.
+[MIT](LICENSE). The repository contains no third-party code. The banner lettering is outlined from [Inter](https://github.com/rsms/inter) (SIL OFL 1.1). The tests download Ubuntu packages and the Redis and ShellCheck images, which keep their own licenses.
