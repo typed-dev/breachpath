@@ -2,6 +2,11 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [SemVer](https://semver.org).
 
+## 0.2.1
+
+- Automatic updates pass only if they are also scheduled and not turned off by `APT::Periodic::Enable`. Found by a full agent run on the lab
+- Demo recording in the README
+
 ## 0.2.0
 
 - One `docker.host_access` row per container replaces `docker.sock_mount`, `docker.privileged` and `docker.host_mount`

@@ -47,4 +47,4 @@ Move `.env` and `.git` out of the web root, or deny dotfiles in nginx (`location
 `chmod 600`, with the owner set to the service user. Verify that the service still starts.
 
 ## Updates
-`apt install unattended-upgrades && dpkg-reconfigure -plow unattended-upgrades`. Agree on a time for `apt upgrade` and reboots.
+`apt install unattended-upgrades && dpkg-reconfigure -plow unattended-upgrades`. Then check that `apt-config dump APT::Periodic::Enable` is not `0` and that `apt-daily-upgrade.timer` is active. Agree on a time for `apt upgrade` and reboots.

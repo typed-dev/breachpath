@@ -36,6 +36,9 @@ else
   mkdir -p /root/app; echo x >/root/app/.env; chmod 644 /root/app/.env
   echo 'root ALL=(ALL) NOPASSWD:ALL' >/etc/sudoers.d/90-root; chmod 440 /etc/sudoers.d/90-root
   printf 'APT::Periodic::Update-Package-Lists "1";\nAPT::Periodic::Unattended-Upgrade "1";\n' >/etc/apt/apt.conf.d/20auto-upgrades
+  # Docker base images switch periodic jobs off; the panel lab keeps that trap.
+  [ "$mode" = panel ] || echo 'APT::Periodic::Enable "1";' >/etc/apt/apt.conf.d/zz-lab
+  cron
 fi
 
 /usr/sbin/sshd

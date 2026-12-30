@@ -115,9 +115,14 @@ check_system() {
     else emit skip medium sys.security_updates "apt simulation failed"; fi
   else emit skip medium sys.security_updates "no apt package lists; run apt update first"; fi
 
-  if apt-config dump APT::Periodic::Unattended-Upgrade 2>/dev/null | grep -q '"[1-9]' && have unattended-upgrade; then
-    emit pass medium sys.auto_updates "unattended-upgrades enabled"
-  else emit fail medium sys.auto_updates "automatic security updates are not enabled"; fi
+  if ! have unattended-upgrade || ! apt-config dump APT::Periodic::Unattended-Upgrade 2>/dev/null | grep -Eq '"([1-9]|always)'; then
+    emit fail medium sys.auto_updates "automatic security updates are not enabled"
+  elif apt-config dump APT::Periodic::Enable 2>/dev/null | grep -q '"0"'; then
+    emit fail medium sys.auto_updates "configured, but APT::Periodic::Enable 0 turns them off"
+  elif { [ -d /run/systemd/system ] && systemctl is-active --quiet apt-daily-upgrade.timer; } ||
+    { [ ! -d /run/systemd/system ] && pgrep -x cron >/dev/null 2>&1; }; then
+    emit pass medium sys.auto_updates "unattended-upgrades enabled and scheduled"
+  else emit fail medium sys.auto_updates "configured, but nothing runs them (apt-daily-upgrade.timer or cron is not active)"; fi
   if [ -e /run/reboot-required ]; then emit fail low sys.reboot "reboot required to finish updates"
   else emit pass low sys.reboot "no reboot pending"; fi
 }
@@ -389,7 +394,7 @@ check_agents() {
 
 main() {
   local grade note=""
-  printf '# breachpath 0.2.0\n# status\tseverity\tcheck\tevidence\n'
+  printf '# breachpath 0.2.1\n# status\tseverity\tcheck\tevidence\n'
   [ "$(uname -s)" = Linux ] || { echo "breachpath: Linux only" >&2; exit 2; }
   HOST_IP=$(hostname -I 2>/dev/null | awk '{print $1}')
   [ "$(id -u)" = 0 ] || emit skip high run.root "not root: results are incomplete"

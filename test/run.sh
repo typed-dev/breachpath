@@ -49,8 +49,9 @@ lab() { # tag mode
     row fail docker.host_access 'proxy controls .*public: 443; no weak entry'
     row fail docker.host_access 'app controls .*shares network web'
     row warn docker.host_access 'agent controls .*not public'
-    [ "$(grep -cE '^(fail|warn)' "$R")" = 3 ] && ok "one row per container" || bad "rows: $(grep -E '^(fail|warn)' "$R")"
-    grep -q '^# grade B critical=0 high=0 medium=2' "$R" && ok "grade B" || bad "$(tail -1 "$R")"
+    row fail sys.auto_updates 'Enable 0 turns them off'
+    [ "$(grep -cE '^(fail|warn).*docker' "$R")" = 3 ] && ok "one row per container" || bad "rows: $(grep -E '^(fail|warn)' "$R")"
+    grep -q '^# grade C critical=0 high=0 medium=3' "$R" && ok "grade C" || bad "$(tail -1 "$R")"
   else
     [ "$reach" = "open 22 not-open 5432 not-open 6379 " ] && ok "outside view: only SSH" || bad "outside view: $reach"
     grep -qE '^(fail|warn|skip)' "$R" && bad "false positives: $(grep -E '^(fail|warn|skip)' "$R")" || ok "no findings"
@@ -107,4 +108,4 @@ cat "$OUT"/[1-8]
 [ -n "${KEEP_REPORTS:-}" ] && mkdir -p "$KEEP_REPORTS" && cp "$OUT"/*.tsv "$KEEP_REPORTS"
 fails=$(cat "$OUT"/[1-8] | grep -c '^FAIL'); oks=$(cat "$OUT"/[1-8] | grep -c '^ok')
 echo "passed=$oks failed=$fails"
-[ "$fails" = 0 ] && [ "$oks" -ge 72 ]
+[ "$fails" = 0 ] && [ "$oks" -ge 73 ]

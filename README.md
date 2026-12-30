@@ -26,6 +26,10 @@ An agent skill for Claude Code, Codex, Cursor and other tools that read `SKILL.m
 
 ## What you get
 
+<p align="center"><img src="assets/demo.gif" width="800" alt="An agent audits a weak server, finds three attack paths and grade F, fixes them with an SSH rollback guard, and audits again: grade B"></p>
+
+<p align="center"><sub>Condensed from a real run with Claude Code on the bundled <a href="lab">lab</a>. The audit took 34 seconds, the fixes and second audit 80.</sub></p>
+
 `ufw status` says only ports 22 and 80 are open. The server can still be taken over:
 
 ```mermaid
@@ -43,7 +47,7 @@ Grade: F
    1. Redis is reachable on :6379; Docker publishes it past ufw
    2. It has no password
    3. Its container runs as root and mounts docker.sock → host root
-   Fix: bind the port to 127.0.0.1 (one line in compose.yml)
+   Fix: publish the port on 127.0.0.1 only and drop the docker.sock mount
 ```
 
 This is an example report for the weak server in the bundled [lab](lab).

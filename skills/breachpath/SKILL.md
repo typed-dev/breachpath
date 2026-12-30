@@ -18,7 +18,7 @@ Find the shortest realistic paths from "anyone on the internet" to "controls thi
 
 ## 1. Collect
 
-Run from the user's machine; nothing is stored on the server. `SKILL_DIR` is the directory of this file.
+Run from the user's machine; nothing is stored on the server. `SKILL_DIR` is the directory of this file; write it out as a literal path, since permission checks may reject a variable in a redirect.
 
 ```bash
 ssh HOST 'sudo -n bash -s' < "$SKILL_DIR/scripts/collect.sh"
