@@ -1,0 +1,13 @@
+name: New check or path
+description: Suggest an attack path worth detecting
+labels: [enhancement]
+body:
+  - type: textarea
+    id: path
+    attributes:
+      label: What does the attacker start with, and what do they gain?
+    validations: { required: true }
+  - type: textarea
+    id: detect
+    attributes:
+      label: How can it be detected without changing the server?

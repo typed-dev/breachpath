@@ -1,0 +1,124 @@
+<!-- banner -->
+<h1 align="center">breachpath</h1>
+
+<p align="center"><b>Lynis gives you 200 warnings. breachpath shows the few ways your server would actually be hacked,<br>and closes them without locking you out.</b></p>
+
+<p align="center">
+  <a href="https://github.com/typed-dev/breachpath/actions/workflows/test.yml"><img alt="Tests" src="https://github.com/typed-dev/breachpath/actions/workflows/test.yml/badge.svg"></a>
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-blue"></a>
+  <img alt="Ubuntu and Debian" src="https://img.shields.io/badge/server-Ubuntu%20%7C%20Debian-E95420">
+  <img alt="No dependencies" src="https://img.shields.io/badge/dependencies-none-brightgreen">
+</p>
+
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#what-it-checks">Checks</a> ·
+  <a href="#limits">Limits</a> ·
+  <a href="CONTRIBUTING.md">Contribute</a>
+</p>
+
+An agent skill for Claude Code, Codex, Cursor and other tools that read `SKILL.md`. For Ubuntu and Debian servers you own.
+
+## What you get
+
+`ufw status` says only ports 22 and 80 are open. The server can still be taken over:
+
+```mermaid
+flowchart LR
+  I([Internet]) -->|"Docker publishes :6379 past ufw"| R[Redis]
+  R -->|no password| C[Container running as root]
+  C -->|docker.sock is mounted| H([Root on the host])
+  style H fill:#c62828,color:#fff,stroke:#c62828
+```
+
+```
+Grade: F
+
+1. CRITICAL, confirmed: internet → root in 3 steps
+   1. Redis is reachable on :6379; Docker publishes it past ufw
+   2. It has no password
+   3. Its container runs as root and mounts docker.sock → host root
+   Fix: bind the port to 127.0.0.1 (one line in compose.yml)
+```
+
+This is an example report for the weak server in the bundled [lab](lab).
+
+## Install
+
+Claude Code, as a plugin:
+
+```bash
+claude plugin marketplace add typed-dev/breachpath
+claude plugin install breachpath@breachpath
+```
+
+Any other agent: copy the skill folder into its skills directory.
+
+```bash
+git clone https://github.com/typed-dev/breachpath
+cp -r breachpath/skills/breachpath YOUR_AGENT_SKILLS_DIR/
+```
+
+Then ask:
+
+> Audit my server: ssh deploy@example.com
+
+<details>
+<summary><b>No agent? The scripts work alone</b></summary>
+
+```bash
+ssh HOST 'sudo bash -s' < skills/breachpath/scripts/collect.sh
+bash skills/breachpath/scripts/probe.sh HOST
+```
+
+You get the facts and the grade. Connecting them into paths is the agent's job.
+</details>
+
+## How it works
+
+1. **Collect.** A script streams over SSH, reads the configuration and prints facts. It installs and stores nothing.
+2. **Look from outside.** Your machine checks which ports are really reachable. Docker's published ports bypass ufw, and `ufw status` will not tell you.
+3. **Connect.** The agent joins facts into attack paths, drops the noise and marks each path confirmed or possible.
+4. **Fix, if you agree.** One change at a time, with a diff first. SSH and ufw changes undo themselves unless a new login confirms them.
+5. **Check again.** A path is closed only when the new output shows it.
+
+| Safety | How |
+|---|---|
+| Read-only audit | Tests compare the server's system directories before and after |
+| No lockouts | Rollback is tested with and without systemd |
+| Secrets stay put | Reports names and paths, not values; output is also redacted |
+| Hostile servers | Output is treated as data; file names cannot forge report rows |
+
+## What it checks
+
+| Area | Examples |
+|---|---|
+| Network | Host firewall, public databases, admin panels, Docker API, Swarm ports |
+| Docker | ufw bypass, `docker.sock` and `containerd.sock`, privileged containers, host mounts |
+| Access | SSH login, extra root accounts, empty passwords, sudo, docker group |
+| Data | Redis without a password, Postgres `trust`, `.env` and `.git` in web roots, readable secrets and keys |
+| Escalation | Root jobs other users can replace, dangerous SUID binaries |
+| Upkeep | Security updates, automatic updates, reboots, end of life |
+| AI agents | Agents running without approvals |
+
+**Grade.** Any critical failure: F. Two or more high: D. One high, or three medium: C. One or two medium: B. Otherwise A. Skipped checks mark the grade incomplete; without root there is no grade unless something critical is found.
+
+## Limits
+
+- An A means none of these checks failed. It does not mean the server cannot be hacked.
+- It does not test your application code, CVEs in your images, UDP, rootless Docker, Podman or Kubernetes.
+- Provider firewalls are invisible from inside; that is what the outside probe is for.
+- It does not detect an existing compromise. A compromised server can lie to any tool that runs on it.
+- Facts such as container names and paths go to your AI provider.
+- [Lynis](https://github.com/CISOfy/lynis) covers far more settings and compliance. Use both.
+
+## Development
+
+`bash test/run.sh` starts weak and tidy servers in Docker and checks what is found, what must not be, and the rollback. See [CONTRIBUTING.md](CONTRIBUTING.md). Report vulnerabilities through [SECURITY.md](SECURITY.md).
+
+Audit only servers you own or have permission to test.
+
+## License
+
+[MIT](LICENSE). The repository contains no third-party code. The tests download Ubuntu packages and the Redis and ShellCheck images, which keep their own licenses.

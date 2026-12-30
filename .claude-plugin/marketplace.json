@@ -1,0 +1,13 @@
+{
+  "name": "breachpath",
+  "description": "Server security audit skill",
+  "owner": { "name": "typed-dev", "url": "https://github.com/typed-dev" },
+  "plugins": [
+    {
+      "name": "breachpath",
+      "description": "Shows the few realistic ways an Ubuntu or Debian server would be hacked, and closes them with automatic rollback.",
+      "source": "./",
+      "category": "security"
+    }
+  ]
+}
