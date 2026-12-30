@@ -15,14 +15,15 @@
 </p>
 
 <p align="center">
-  <a href="#install">Install</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#install-the-agent-skill">Agent skill</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#what-it-checks">Checks</a> ·
   <a href="#limits">Limits</a> ·
   <a href="CONTRIBUTING.md">Contribute</a>
 </p>
 
-An agent skill for Claude Code, Codex, Cursor and other tools that read `SKILL.md`. For Ubuntu and Debian servers you own.
+A command-line audit, and an agent skill for Claude Code, Codex, Cursor and other tools that read `SKILL.md`. For Ubuntu and Debian servers you own.
 
 ## What you get
 
@@ -51,20 +52,22 @@ Grade: F
 
 This is an example report for the weak server in the bundled [lab](lab).
 
-## Install
+## Quick start
 
-Claude Code, as a plugin:
+No AI agent needed. You need Node.js and SSH access to the server:
 
 ```bash
-claude plugin marketplace add typed-dev/breachpath
-claude plugin install breachpath@breachpath
+npx breachpath root@example.com
 ```
 
-Any other agent: copy the skill folder into its skills directory.
+It reads the server, checks which ports answer from your machine, and prints the grade and the most common attack paths. It changes nothing. SSH options go after `--`, as in `npx breachpath deploy@example.com -- -p 2222`. A user without passwordless `sudo` gets an incomplete report. `--json` prints the facts for scripts.
+
+## Install the agent skill
+
+The agent goes further: it explains less obvious paths, applies fixes you approve and checks the result.
 
 ```bash
-git clone https://github.com/typed-dev/breachpath
-cp -r breachpath/skills/breachpath YOUR_AGENT_SKILLS_DIR/
+npx skills add typed-dev/breachpath
 ```
 
 Then ask:
@@ -72,15 +75,35 @@ Then ask:
 > Audit my server: ssh deploy@example.com
 
 <details>
-<summary><b>No agent? The scripts work alone</b></summary>
+<summary><b>Other ways to install</b></summary>
+
+As a Claude Code plugin:
+
+```bash
+claude plugin marketplace add typed-dev/breachpath
+claude plugin install breachpath@breachpath
+```
+
+By hand:
+
+```bash
+git clone https://github.com/typed-dev/breachpath
+cp -r breachpath/skills/breachpath YOUR_AGENT_SKILLS_DIR/
+```
+
+Without Node.js, the collector alone:
 
 ```bash
 ssh HOST 'sudo bash -s' < skills/breachpath/scripts/collect.sh
-bash skills/breachpath/scripts/probe.sh HOST
 ```
-
-You get the facts and the grade. Connecting them into paths is the agent's job.
 </details>
+
+| | `npx breachpath` | Agent skill |
+|---|---|---|
+| Facts, grade, outside port check | yes | yes |
+| Attack paths | common ones, by fixed rules | reasoned from all the facts |
+| Fixes with rollback, second audit | no | yes |
+| Data sent to an AI provider | none | container names, paths and other facts |
 
 ## How it works
 
@@ -119,7 +142,7 @@ A container that controls the host, such as Traefik with `docker.sock`, counts b
 - It does not test your application code, CVEs in your images, UDP, rootless Docker, Podman or Kubernetes.
 - Provider firewalls are invisible from inside; that is what the outside probe is for.
 - It does not detect an existing compromise. A compromised server can lie to any tool that runs on it.
-- Facts such as container names and paths go to your AI provider.
+- With the agent skill, facts such as container names and paths go to your AI provider.
 - [Lynis](https://github.com/CISOfy/lynis) covers far more settings and compliance. Use both.
 
 ## Development

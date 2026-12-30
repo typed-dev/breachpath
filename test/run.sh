@@ -2,6 +2,7 @@
 # End-to-end tests on disposable local labs. Needs Docker; publishes no ports.
 set -u
 cd "$(dirname "$0")/.." || exit 1
+docker info >/dev/null 2>&1 || { echo "Docker is not running" >&2; exit 1; }
 S=skills/breachpath/scripts; ID="breachpath-test-$$"; OUT=$(mktemp -d); mkdir -p lab/cache
 cleanup() {
   docker ps -aq --filter "label=$ID" | xargs docker rm -fv >/dev/null 2>&1
@@ -20,7 +21,7 @@ docker network create --internal "$ID" >/dev/null || exit 1
 ok() { echo "ok   [$L] $1"; }
 bad() { echo "FAIL [$L] $1"; }
 row() { if grep -qE "^$1"$'\t'"[a-z-]+"$'\t'"$2"$'\t'".*$3" "$R"; then ok "$2 $1 $3"; else bad "$2 expected $1 $3; got: $(grep -F "$2" "$R")"; fi; }
-snap() { docker exec "$C" bash -c 'find /etc /root /home /srv /opt /var/www /var/lib/apt /var/cache/apt /usr/local /tmp -xdev -printf "%p %m %u %s %T@ %C@\n" | sort | sha256sum'; }
+snap() { docker exec "$C" bash -c 'find /etc /root /home /srv /opt /var/www /var/lib/apt /var/cache/apt /usr/local /tmp -xdev -printf "%p %m %u %s %T@ %C@\n" | sort'; }
 
 lab() { # tag mode
   L="$1-$2"; C="$ID-$L"; R="$OUT/$L.tsv"
@@ -28,14 +29,23 @@ lab() { # tag mode
     -v "$PWD/lab/cache:/images:ro" "breachpath-lab:$1" >/dev/null || { bad "start"; return; }
   for _ in $(seq 60); do docker exec "$C" test -e /run/lab-ready && break; sleep 1; done
   docker exec "$C" test -e /run/lab-ready || { bad "not ready: $(docker logs "$C" 2>&1 | tail -3)"; return; }
-  local before; before=$(snap)
+  # Docker inside the lab touches files for a moment after start; wait until it is quiet.
+  local before now; before=$(snap)
+  for _ in $(seq 15); do sleep 1; now=$(snap); [ "$before" = "$now" ] && break; before=$now; done
   docker exec -i "$C" bash -s <"$S/collect.sh" >"$R" 2>"$R.err"
-  [ "$before" = "$(snap)" ] && ok "collector changed no files" || bad "collector changed files"
+  now=$(snap)
+  [ "$before" = "$now" ] && ok "collector changed no files" || bad "files changed: $(diff <(echo "$before") <(echo "$now") | grep '^[<>]' | head -4)"
+  grep -q '<<' <(grep -v '^ *#' "$S/collect.sh" | sed 's/(([^)]*<<[^)]*))//g') && bad "collector uses a here-document" || ok "collector uses no here-documents"
   [ -s "$R.err" ] && bad "stderr: $(head -3 "$R.err")" || ok "no stderr"
   grep -q CANARY "$R" && bad "secret leaked" || ok "no secrets in output"
   row pass net.public_datastore 'postgres .*blocked by ufw'
   local reach; reach=$(docker run --rm --label "$ID" --network "$ID" -v "$PWD/$S:/s:ro" --entrypoint bash "breachpath-lab:$1" /s/probe.sh "$C" 22 5432 6379 | tr '\n' ' ')
+  # The CLI sees a stand-in ssh that enters the lab container.
+  local sh="$OUT/bin-$L"; mkdir -p "$sh"
+  printf '#!/usr/bin/env bash\nexec docker exec -i %s bash -c "${@: -1}"\n' "$C" >"$sh/ssh"; chmod +x "$sh/ssh"
+  local cli; cli=$(PATH="$sh:$PATH" node bin/breachpath.mjs --no-probe root@lab 2>&1)
   if [ "$2" = vulnerable ]; then
+    grep -q 'Grade: F' <<<"$cli" && grep -q 'internet → Redis → root on the host' <<<"$cli" && ok "npx report shows the path" || bad "npx report: $cli"
     [ "$reach" = "open 22 open 6379 not-open 5432 " ] && ok "outside view: Redis reachable despite ufw" || bad "outside view: $reach"
     row fail redis.noauth 'without a password'; row fail net.public_datastore 'redis .*bypasses ufw'
     row fail net.public_datastore 'mysql .*swarm service ingress-db'; row pass net.swarm ':2377 .*blocked by ufw'
@@ -56,6 +66,7 @@ lab() { # tag mode
     [ "$reach" = "open 22 not-open 5432 not-open 6379 " ] && ok "outside view: only SSH" || bad "outside view: $reach"
     grep -qE '^(fail|warn|skip)' "$R" && bad "false positives: $(grep -E '^(fail|warn|skip)' "$R")" || ok "no findings"
     grep -q '^# grade A critical' "$R" && ok "grade A" || bad "$(tail -1 "$R")"
+    grep -q 'Grade: A' <<<"$cli" && grep -q 'No known attack path' <<<"$cli" && ok "npx report is clean" || bad "npx report: $cli"
     guard
   fi
 }
@@ -103,9 +114,10 @@ lint >"$OUT/5" 2>&1 &
 lab 24.04 panel >"$OUT/8" 2>&1 &
 systemd_guard >"$OUT/6" 2>&1 &
 nonroot >"$OUT/7" 2>&1 &
+{ if node --test test/cli.test.mjs; then echo "ok   cli unit tests"; else echo "FAIL cli unit tests"; fi; } >"$OUT/9" 2>&1 &
 wait
-cat "$OUT"/[1-8]
+cat "$OUT"/[1-9]
 [ -n "${KEEP_REPORTS:-}" ] && mkdir -p "$KEEP_REPORTS" && cp "$OUT"/*.tsv "$KEEP_REPORTS"
-fails=$(cat "$OUT"/[1-8] | grep -c '^FAIL'); oks=$(cat "$OUT"/[1-8] | grep -c '^ok')
+fails=$(cat "$OUT"/[1-9] | grep -c '^FAIL'); oks=$(cat "$OUT"/[1-9] | grep -cE '^ok {3}')
 echo "passed=$oks failed=$fails"
-[ "$fails" = 0 ] && [ "$oks" -ge 73 ]
+[ "$fails" = 0 ] && [ "$oks" -ge 83 ]

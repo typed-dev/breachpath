@@ -2,6 +2,11 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [SemVer](https://semver.org).
 
+## 0.3.1
+
+- `npx breachpath root@server`: audit without an AI agent. It runs the collector over SSH, checks ports from your machine, joins the most common attack paths by fixed rules and prints a report or JSON
+- The collector no longer uses here-strings, which some bash versions back with a short-lived file in `/tmp`
+
 ## 0.2.1
 
 - Automatic updates pass only if they are also scheduled and not turned off by `APT::Periodic::Enable`. Found by a full agent run on the lab

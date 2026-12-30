@@ -1,0 +1,16 @@
+{
+  "name": "breachpath",
+  "version": "0.3.1",
+  "description": "Shows the few realistic ways your Ubuntu or Debian server would be hacked. Read-only, over SSH, no dependencies.",
+  "keywords": ["security", "audit", "vps", "server", "hardening", "docker", "ufw", "linux", "ssh", "agent-skill"],
+  "homepage": "https://github.com/typed-dev/breachpath#readme",
+  "bugs": "https://github.com/typed-dev/breachpath/issues",
+  "repository": { "type": "git", "url": "git+https://github.com/typed-dev/breachpath.git" },
+  "license": "MIT",
+  "author": "typed-dev (https://github.com/typed-dev)",
+  "type": "module",
+  "bin": { "breachpath": "bin/breachpath.mjs" },
+  "files": ["bin", "skills/breachpath/scripts/collect.sh"],
+  "engines": { "node": ">=18.3" },
+  "scripts": { "test": "node --test test/cli.test.mjs" }
+}

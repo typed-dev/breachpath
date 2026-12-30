@@ -3,6 +3,7 @@
 # Usage: ssh HOST 'sudo bash -s' < collect.sh
 # Output: TSV of status, severity, check id, evidence. Secret values are never printed.
 set -u
+# No here-strings or here-documents below: some bash versions back them with files in /tmp.
 export LC_ALL=C PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH:-}"
 
 N_CRIT=0 N_HIGH=0 N_MED=0 N_SKIP=0
@@ -150,11 +151,11 @@ check_ssh() {
   if ! cfg=$(sshd -T 2>/dev/null) || [ -z "$cfg" ]; then
     emit skip high ssh.config "sshd -T failed (needs root, or config/host keys invalid)"; return
   fi
-  root=$(awk '$1=="permitrootlogin"{print $2}' <<<"$cfg")
-  pw=$(awk '$1=="passwordauthentication"{print $2}' <<<"$cfg")
-  kbd=$(awk '$1=="kbdinteractiveauthentication"{print $2}' <<<"$cfg")
-  empty=$(awk '$1=="permitemptypasswords"{print $2}' <<<"$cfg")
-  emit info - ssh.ports "$(awk '$1=="port"{printf "%s ",$2}' <<<"$cfg")"
+  root=$(awk '$1=="permitrootlogin"{print $2}' < <(printf '%s\n' "$cfg"))
+  pw=$(awk '$1=="passwordauthentication"{print $2}' < <(printf '%s\n' "$cfg"))
+  kbd=$(awk '$1=="kbdinteractiveauthentication"{print $2}' < <(printf '%s\n' "$cfg"))
+  empty=$(awk '$1=="permitemptypasswords"{print $2}' < <(printf '%s\n' "$cfg"))
+  emit info - ssh.ports "$(awk '$1=="port"{printf "%s ",$2}' < <(printf '%s\n' "$cfg"))"
   grep -rqsiE '^[[:space:]]*Match' /etc/ssh/sshd_config /etc/ssh/sshd_config.d &&
     emit info - ssh.match_blocks "Match blocks exist; values below are global defaults"
   { [ "$pw" = yes ] || [ "$kbd" = yes ]; } && PW_LOGIN=1
@@ -175,10 +176,10 @@ check_firewall() {
   if [ "$(id -u)" != 0 ]; then emit skip medium net.firewall "needs root"; return; fi
   if have ufw; then
     st=$(ufw status verbose 2>/dev/null)
-    if grep -q '^Status: active' <<<"$st"; then
+    if grep -q '^Status: active' < <(printf '%s\n' "$st"); then
       UFW_ACTIVE=1
-      grep -Eq '^Default: (deny|reject) \(incoming\)' <<<"$st" && UFW_DEFAULT_DENY=1
-      UFW_ALLOW=" $(awk '/ALLOW IN|LIMIT IN/ && /Anywhere/ {sub(/\/.*/,"",$1); printf "%s ",$1}' <<<"$st")"
+      grep -Eq '^Default: (deny|reject) \(incoming\)' < <(printf '%s\n' "$st") && UFW_DEFAULT_DENY=1
+      UFW_ALLOW=" $(awk '/ALLOW IN|LIMIT IN/ && /Anywhere/ {sub(/\/.*/,"",$1); printf "%s ",$1}' < <(printf '%s\n' "$st"))"
       if [ $UFW_DEFAULT_DENY = 1 ]; then emit pass medium net.firewall "ufw active, default deny; open to anywhere:$UFW_ALLOW"
       else emit fail medium net.firewall "ufw active but default incoming policy is allow"; fi
       return
@@ -249,7 +250,7 @@ check_docker() {
           if [ "$line" = true ]; then strong="${strong}host $src read-write, "
           else weak="${weak}host $src read-only, "; fi ;;
       esac
-    done <<<"$mounts"
+    done < <(printf '%s\n' "$mounts")
     c_name[$c]=$name c_strong[$c]=$strong c_weak[$c]=$weak c_nets[$c]=$nets c_ports[$c]="" c_entry[$c]=0
     # Only services with ingress ports join the ingress network.
     case " $nets" in *" ingress "*) c_ports[$c]="via swarm ingress " ;; esac
@@ -265,7 +266,7 @@ check_docker() {
       # The IPv6 wildcard duplicates the IPv4 row.
       [ "$hip" = :: ] && continue
       case "$cport" in */tcp) judge_port "${hip:-0.0.0.0}" "$hport" "${cport%/tcp}" "container $name" 1 ;; esac
-    done <<<"$ports"
+    done < <(printf '%s\n' "$ports")
     if docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$c" 2>/dev/null | grep -qx 'POSTGRES_HOST_AUTH_METHOD=trust'; then
       emit fail high postgres.trust "$name accepts any password (POSTGRES_HOST_AUTH_METHOD is trust)"
       [ -n "${c_ports[$c]}" ] && ENTRY=1
@@ -299,7 +300,7 @@ check_docker() {
       [ "$line" = tcp ] || continue
       DOCKER_PORTS="$DOCKER_PORTS$hport "
       judge_port 0.0.0.0 "$hport" "$cport" "swarm service $name" 1
-    done <<<"$ports"
+    done < <(printf '%s\n' "$ports")
   done
   emit info - docker.present "$n running containers"
 }
@@ -315,9 +316,9 @@ check_listeners() {
     case "$DOCKER_PORTS" in *" $port "*) continue ;; esac
     case "$seen" in *" $port "*) continue ;; esac
     seen="$seen$port "
-    proc=$(sed -nE 's/.*\(\("([^"]+)".*/\1/p' <<<"${proc:-}")
+    proc=$(sed -nE 's/.*\(\("([^"]+)".*/\1/p' < <(printf '%s\n' "${proc:-}"))
     judge_port "$addr" "$port" "$port" "${proc:-unknown process}" 0
-  done <<<"$rows"
+  done < <(printf '%s\n' "$rows")
 }
 
 check_postgres() {
@@ -342,7 +343,7 @@ check_web() {
       code=$(curl -ks -o /dev/null -m 3 -w '%{http_code}' "http://127.0.0.1/$f" 2>/dev/null)
       if [ "$code" = 200 ]; then hit="$hit$r/$f "; else soft="$soft$r/$f "; fi
     done
-  done <<<"$roots"
+  done < <(printf '%s\n' "$roots")
   if [ -n "$hit" ]; then emit fail critical web.exposed_files "in web root, and the default site returns 200 for that path: $hit"
   elif [ -n "$soft" ]; then emit warn high web.exposed_files "in web root, not served by the default site; check each vhost: $soft"
   else emit pass critical web.exposed_files "no .env or .git in web roots"; fi
@@ -367,7 +368,7 @@ check_files() {
     [ -d "$p" ] && continue
     case "$p" in /bin/* | /usr/* | /sbin/* | *.log) [ -e "$p" ] || continue ;; esac
     weak_path "$p" && n="$n$p "
-  done <<<"$cmds"
+  done < <(printf '%s\n' "$cmds")
   verdict high files.root_jobs "${n:+run by root cron/systemd but replaceable by a non-root user: $n}" "root jobs use root-owned paths"
 
   bad=$(timeout 40 find / -xdev \( -path /var/lib/docker -o -path /var/lib/containerd -o -path /snap -o -path /proc \) -prune -o -type f -perm -4000 -print 2>/dev/null |
@@ -394,7 +395,7 @@ check_agents() {
 
 main() {
   local grade note=""
-  printf '# breachpath 0.2.1\n# status\tseverity\tcheck\tevidence\n'
+  printf '# breachpath 0.3.1\n# status\tseverity\tcheck\tevidence\n'
   [ "$(uname -s)" = Linux ] || { echo "breachpath: Linux only" >&2; exit 2; }
   HOST_IP=$(hostname -I 2>/dev/null | awk '{print $1}')
   [ "$(id -u)" = 0 ] || emit skip high run.root "not root: results are incomplete"

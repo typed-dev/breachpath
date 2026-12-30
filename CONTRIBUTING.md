@@ -8,7 +8,7 @@ Reports of false alarms and missed problems are the most useful contribution. Re
 bash test/run.sh
 ```
 
-You need Docker. The labs are privileged containers with no published ports; do not run them on a production host. Keep the reports with `KEEP_REPORTS=reports bash test/run.sh`.
+You need Docker and Node.js 18.3 or later. The labs are privileged containers with no published ports; do not run them on a production host. Keep the reports with `KEEP_REPORTS=reports bash test/run.sh`.
 
 ## Add a check
 
