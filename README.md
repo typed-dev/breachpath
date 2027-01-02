@@ -155,7 +155,6 @@ A container that controls the host, such as Traefik with `docker.sock`, counts b
 - Provider firewalls are invisible from inside; that is what the outside probe is for.
 - It does not detect an existing compromise. A compromised server can lie to any tool that runs on it.
 - With the agent skill, facts such as container names and paths go to your AI provider.
-- [Lynis](https://github.com/CISOfy/lynis) covers far more settings and compliance. Use both.
 
 ## Development
 
